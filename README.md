@@ -49,16 +49,40 @@ o, sin empaquetar: `./mvnw spring-boot:run`. El servicio queda en `http://localh
 
 ## Configuración
 
-`src/main/resources/application.properties`:
+`src/main/resources/application.properties`. Cada valor se puede cambiar con una variable de entorno; si no viene, se usa el valor local:
 
-| Propiedad | Valor |
+| Propiedad | Variable de entorno | Valor local |
+|---|---|---|
+| `server.port` | | `8082` |
+| `spring.datasource.url` | `DB_URL` | `jdbc:mysql://localhost:3307/rl_solicitudes` |
+| `spring.datasource.username` / `password` | `DB_USER` / `DB_PASSWORD` | `root` / `root` |
+| `spring.jpa.hibernate.ddl-auto` | | `update` (JPA crea y actualiza las tablas desde las entidades) |
+| `app.jwt.secret` | `JWT_SECRET` | secreto HS256 compartido con auth-service |
+| `app.internal.key` | `INTERNAL_API_KEY` | clave del header `X-Internal-Key` para `/api/v1/internal/**` |
+
+`GET /actuator/health` es público: lo usan el healthcheck de Docker, Swarm y el pipeline.
+
+## Docker, Docker Swarm y CI/CD
+
+Todo el detalle (decisiones, scripts, cómo agregar nodos y configurar el pipeline) está en [`docs/swarm.md`](docs/swarm.md).
+
+| Archivo | Para qué |
 |---|---|
-| `server.port` | `8082` |
-| `spring.datasource.url` | `jdbc:mysql://localhost:3307/rl_solicitudes` |
-| `spring.datasource.username` / `password` | `root` / `root` |
-| `spring.jpa.hibernate.ddl-auto` | `update` (JPA crea y actualiza las tablas desde las entidades) |
-| `app.jwt.secret` | secreto HS256 compartido con auth-service |
-| `app.internal.key` | clave del header `X-Internal-Key` para `/api/v1/internal/**` |
+| `Dockerfile`, `.dockerignore` | Imagen en dos etapas, sin root, con healthcheck |
+| `docker-compose.yml` | El servicio + MySQL en local |
+| `docker-stack.yml` | Stack de Swarm: 2 réplicas, actualización sin caída, rollback y secretos |
+| `swarm/*.sh` | Iniciar manager, unir worker, crear secretos, desplegar, escalar y ver estado |
+| `deploy/*.sh` | Preparar la EC2, crear los recursos de AWS y probar con Compose |
+| `.github/workflows/ci-cd.yml` | Build y tests → imagen → Amazon ECR → deploy en Swarm (EC2) |
+
+Levantarlo con Docker en local:
+
+```bash
+docker compose up -d --build
+```
+```bash
+curl http://localhost:8082/actuator/health
+```
 
 ## Endpoints
 
