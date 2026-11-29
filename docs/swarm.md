@@ -132,10 +132,12 @@ Al terminar: `docker stack rm solicitudes` y `docker swarm leave --force`.
 
 | Job | Rama | Qué hace |
 |---|---|---|
-| Build y tests | `develop`, `main`, PR | `./mvnw verify` (tests con H2 en memoria, sin MySQL) y guarda el jar |
+| Build y tests | `develop`, `main`, PR | `./mvnw verify` del servicio (tests con H2, sin MySQL) y de la Lambda, y guarda los jar |
 | Imagen Docker y prueba con MySQL | `develop`, `main`, PR | Construye la imagen, la levanta con Compose, prueba `/actuator/health` y que no corra como root |
 | Publicar imagen en Amazon ECR | `main` | Crea en AWS lo que falte (`deploy/aws-recursos.sh`: repositorio ECR, puertos del Swarm, rol de las EC2) y sube la imagen con el hash del commit |
-| Deploy en Docker Swarm (EC2) | `main` | Se conecta a las EC2 con EC2 Instance Connect, une el worker, despliega el stack y lo verifica desde internet |
+| Cola SQS, Lambda y API Gateway | `main` | `serverless deploy` crea o actualiza la cola, la DLQ, la Lambda, SNS y el API Gateway (ver [eventos-serverless.md](eventos-serverless.md)) |
+| Deploy en Docker Swarm (EC2) | `main` | Se conecta a las EC2 con EC2 Instance Connect, une el worker, despliega el stack (con la URL de la cola) y lo verifica desde internet |
+| Prueba e2e | `main` | `pruebas/e2e.sh`: API Gateway → Swarm → SQS → Lambda |
 
 ### Configuración en GitHub (Settings > Secrets and variables > Actions > Secrets)
 
@@ -143,7 +145,9 @@ Al terminar: `docker stack rm solicitudes` y `docker swarm leave --force`.
 |---|---|
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | De *AWS Details > AWS CLI* del Learner Lab (caducan al reiniciar el lab) |
 | `JWT_SECRET` | **El mismo** en los 4 microservicios: así el token que entrega auth-service sirve aquí |
-| `INTERNAL_API_KEY` | **La misma** en los 4 microservicios: así rutas y la Lambda pueden llamar a `/api/v1/internal/**` |
+| `INTERNAL_API_KEY` | **La misma** en los 4 microservicios: así rutas y flota pueden llamar a `/api/v1/internal/**` |
+
+Variable (pestaña **Variables**): `ALERTA_EMAIL`, el correo que recibe los avisos de la Lambda.
 
 `JWT_SECRET` e `INTERNAL_API_KEY` deben existir **antes del primer deploy**: los secretos de Swarm no se pueden editar. Si hay que cambiarlos: `docker stack rm solicitudes`, `docker secret rm <nombre>` y volver a desplegar.
 

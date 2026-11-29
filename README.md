@@ -64,7 +64,8 @@ o, sin empaquetar: `./mvnw spring-boot:run`. El servicio queda en `http://localh
 
 ## Docker, Docker Swarm y CI/CD
 
-Todo el detalle (decisiones, scripts, cómo agregar nodos y configurar el pipeline) está en [`docs/swarm.md`](docs/swarm.md).
+- Docker, Swarm y pipeline (decisiones, scripts, cómo agregar nodos y configurar GitHub): [`docs/swarm.md`](docs/swarm.md)
+- Cola SQS, Lambda y API Gateway: [`docs/eventos-serverless.md`](docs/eventos-serverless.md)
 
 | Archivo | Para qué |
 |---|---|
@@ -73,7 +74,9 @@ Todo el detalle (decisiones, scripts, cómo agregar nodos y configurar el pipeli
 | `docker-stack.yml` | Stack de Swarm: 2 réplicas, actualización sin caída, rollback y secretos |
 | `swarm/*.sh` | Iniciar manager, unir worker, crear secretos, desplegar, escalar y ver estado |
 | `deploy/*.sh` | Preparar la EC2, crear los recursos de AWS y probar con Compose |
-| `.github/workflows/ci-cd.yml` | Build y tests → imagen → Amazon ECR → deploy en Swarm (EC2) |
+| `.github/workflows/ci-cd.yml` | Build y tests → imagen → Amazon ECR → Serverless → deploy en Swarm (EC2) → prueba e2e |
+| `lambda-avisos/` | Lambda que lee la cola SQS y avisa por correo (SNS); su `serverless.yml` crea la cola, la DLQ y el API Gateway |
+| `pruebas/e2e.sh` | Prueba de punta a punta contra el API Gateway |
 
 Levantarlo con Docker en local:
 

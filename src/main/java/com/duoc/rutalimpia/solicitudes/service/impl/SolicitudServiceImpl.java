@@ -3,6 +3,7 @@ package com.duoc.rutalimpia.solicitudes.service.impl;
 import com.duoc.rutalimpia.solicitudes.dto.ActualizarEstadoSolicitudRequest;
 import com.duoc.rutalimpia.solicitudes.dto.CrearSolicitudRequest;
 import com.duoc.rutalimpia.solicitudes.dto.SolicitudResponse;
+import com.duoc.rutalimpia.solicitudes.evento.EventoSolicitud;
 import com.duoc.rutalimpia.solicitudes.exception.RecursoNoEncontradoException;
 import com.duoc.rutalimpia.solicitudes.exception.ReglaNegocioException;
 import com.duoc.rutalimpia.solicitudes.mapper.SolicitudMapper;
@@ -12,6 +13,7 @@ import com.duoc.rutalimpia.solicitudes.repository.SolicitudRepository;
 import com.duoc.rutalimpia.solicitudes.service.FolioGenerator;
 import com.duoc.rutalimpia.solicitudes.service.SolicitudService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,6 +27,7 @@ public class SolicitudServiceImpl implements SolicitudService {
     private final SolicitudRepository repository;
     private final SolicitudMapper mapper;
     private final FolioGenerator folioGenerator;
+    private final ApplicationEventPublisher eventos;
 
     @Override
     @Transactional
@@ -38,6 +41,8 @@ public class SolicitudServiceImpl implements SolicitudService {
         solicitud.setFolio(folioGenerator.generar(solicitud.getId()));
         solicitud = repository.save(solicitud);
 
+        // sale a la cola SQS cuando la transacción se confirma (EventosListener)
+        eventos.publishEvent(EventoSolicitud.creada(solicitud));
         return mapper.toResponse(solicitud);
     }
 
@@ -73,7 +78,8 @@ public class SolicitudServiceImpl implements SolicitudService {
         Solicitud solicitud = repository.findById(id)
                 .orElseThrow(() -> new RecursoNoEncontradoException("Solicitud " + id + " no encontrada"));
 
-        validarTransicion(solicitud.getEstado(), request.estado());
+        EstadoSolicitud anterior = solicitud.getEstado();
+        validarTransicion(anterior, request.estado());
 
         solicitud.setEstado(request.estado());
         if (request.camionId() != null) {
@@ -87,7 +93,9 @@ public class SolicitudServiceImpl implements SolicitudService {
         }
         solicitud.setFechaActualizacion(LocalDateTime.now());
 
-        return mapper.toResponse(repository.save(solicitud));
+        solicitud = repository.save(solicitud);
+        eventos.publishEvent(EventoSolicitud.estadoActualizado(solicitud, anterior));
+        return mapper.toResponse(solicitud);
     }
 
     // Válidas: PENDIENTE -> ASIGNADA, ASIGNADA -> RETIRADA, ASIGNADA -> FALLIDA
