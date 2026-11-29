@@ -32,11 +32,24 @@ jobs:
           java-version: '25'
           cache: maven
 
+      # Maven Central a veces responde 429 (demasiadas descargas desde GitHub), por eso se reintenta
       - name: Compilar, correr los tests y empaquetar
-        run: ./mvnw -B verify
+        run: |
+          for intento in 1 2 3; do
+              ./mvnw -B verify && break
+              if [ "$intento" = 3 ]; then exit 1; fi
+              echo "::warning::fallo el build (intento $intento), se reintenta en 30 s"
+              sleep 30
+          done
 
       - name: Compilar y probar la Lambda de avisos
-        run: ./mvnw -B -f lambda-avisos/pom.xml verify
+        run: |
+          for intento in 1 2 3; do
+              ./mvnw -B -f lambda-avisos/pom.xml verify && break
+              if [ "$intento" = 3 ]; then exit 1; fi
+              echo "::warning::fallo el build de la Lambda (intento $intento), se reintenta en 30 s"
+              sleep 30
+          done
 
       - name: Guardar reportes de tests
         if: always()
