@@ -1,0 +1,106 @@
+# solicitudes-service
+
+Microservicio de **solicitudes de retiro** de RutaLimpia. El vecino crea y consulta sus solicitudes de retiro de reciclaje; al crearla queda en estado `PENDIENTE` con un folio de recepción (`RL-yyyyMMdd-000000`). Los cambios de estado (`ASIGNADA`, `RETIRADA`, `FALLIDA`) llegan por un endpoint interno desde los otros servicios.
+
+## Stack
+
+- Java 25 · Spring Boot 4.1.1 · Maven (wrapper incluido)
+- Spring Web, Spring Data JPA, Validation, Spring Security (JWT), Lombok
+- MySQL 8 en Docker
+- springdoc-openapi (Swagger)
+
+## Requisitos
+
+- JDK 25
+- Docker
+
+## Cómo ejecutarlo
+
+**1. Clonar el repositorio**
+
+```bash
+git clone https://github.com/Ruta-Limpia/solicitudes-service.git
+cd solicitudes-service
+```
+
+**2. Levantar MySQL en Docker** (puerto 3307 del equipo)
+
+```bash
+docker run -d --name mysql-rutalimpia-ms-solicitudes -p 3307:3306 -e MYSQL_ROOT_PASSWORD=root -e MYSQL_DATABASE=rl_solicitudes mysql:8
+```
+
+Si el contenedor ya existe: `docker start mysql-rutalimpia-ms-solicitudes`.
+
+**3. Compilar, ejecutar los tests y empaquetar**
+
+```bash
+./mvnw clean package
+```
+
+Genera `target/solicitudes-service-0.0.1-SNAPSHOT.jar`. Los tests levantan el contexto de Spring, por lo que MySQL debe estar corriendo.
+
+**4. Ejecutar**
+
+```bash
+java -jar target/solicitudes-service-0.0.1-SNAPSHOT.jar
+```
+
+o, sin empaquetar: `./mvnw spring-boot:run`. El servicio queda en `http://localhost:8082` y al arrancar JPA crea la tabla `solicitudes`.
+
+## Configuración
+
+`src/main/resources/application.properties`:
+
+| Propiedad | Valor |
+|---|---|
+| `server.port` | `8082` |
+| `spring.datasource.url` | `jdbc:mysql://localhost:3307/rl_solicitudes` |
+| `spring.datasource.username` / `password` | `root` / `root` |
+| `spring.jpa.hibernate.ddl-auto` | `update` (JPA crea y actualiza las tablas desde las entidades) |
+| `app.jwt.secret` | secreto HS256 compartido con auth-service |
+| `app.internal.key` | clave del header `X-Internal-Key` para `/api/v1/internal/**` |
+
+## Endpoints
+
+Documentación interactiva: **http://localhost:8082/swagger-ui.html**
+
+| Método | Ruta | Acceso | Descripción |
+|---|---|---|---|
+| POST | `/api/v1/solicitudes` | VECINO | Crea una solicitud (201, estado `PENDIENTE`, con folio) |
+| GET | `/api/v1/solicitudes/mis-solicitudes` | VECINO | Lista las solicitudes del vecino del token |
+| GET | `/api/v1/solicitudes/{id}` | VECINO | Obtiene una solicitud propia |
+| GET | `/api/v1/solicitudes/folio/{folio}` | VECINO | Obtiene una solicitud propia por folio |
+| PATCH | `/api/v1/internal/solicitudes/{id}/estado` | `X-Internal-Key` | Cambia el estado (`PENDIENTE→ASIGNADA`, `ASIGNADA→RETIRADA`, `ASIGNADA→FALLIDA`) |
+
+El token se obtiene con `POST http://localhost:8081/api/v1/auth/login` en **auth-service** (usuario semilla `vecino@rutalimpia.cl`). Se envía como `Authorization: Bearer <token>`.
+
+### Errores
+
+Todas las respuestas de error usan el mismo formato:
+
+```json
+{ "timestamp": "2026-10-09T10:30:00", "status": 404, "error": "NOT_FOUND", "mensaje": "Solicitud 9999 no encontrada", "path": "/api/v1/solicitudes/9999" }
+```
+
+`400` validación · `401` token ausente o inválido · `403` rol o clave interna incorrectos · `404` no existe · `409` cambio de estado no permitido.
+
+## Estructura
+
+```
+src/main/java/com/duoc/rutalimpia/solicitudes
+├── controller/   SolicitudController (endpoints REST)
+├── service/      SolicitudService, FolioGenerator
+│   └── impl/     SolicitudServiceImpl (reglas de negocio)
+├── repository/   SolicitudRepository (Spring Data JPA)
+├── model/        Solicitud (entidad JPA → tabla solicitudes)
+│   └── enums/    TipoResiduo, BloqueHorario, EstadoSolicitud
+├── dto/          requests y responses (records con validaciones)
+├── mapper/       SolicitudMapper (entidad ↔ DTO)
+├── security/     JwtUtil, JwtAuthFilter, InternalKeyFilter
+├── config/       SecurityConfig, OpenApiConfig
+└── exception/    ErrorResponse, GlobalExceptionHandler
+```
+
+## Pruebas con Postman
+
+La colección `RutaLimpia.postman_collection.json` (carpeta `02 Solicitudes`) cubre los casos correctos y de error. Ejecutar primero los logins de la carpeta `01 Auth`.
