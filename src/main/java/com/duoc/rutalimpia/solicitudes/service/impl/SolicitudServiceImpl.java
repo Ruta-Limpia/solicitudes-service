@@ -29,14 +29,12 @@ public class SolicitudServiceImpl implements SolicitudService {
     @Override
     @Transactional
     public SolicitudResponse crear(CrearSolicitudRequest request, Long vecinoId) {
-        // 1. Guardar como PENDIENTE para obtener el id
         Solicitud solicitud = mapper.toEntity(request);
         solicitud.setVecinoId(vecinoId);
         solicitud.setEstado(EstadoSolicitud.PENDIENTE);
         solicitud.setFechaCreacion(LocalDateTime.now());
         solicitud = repository.save(solicitud);
 
-        // 2. Generar el folio con el id y guardar de nuevo
         solicitud.setFolio(folioGenerator.generar(solicitud.getId()));
         solicitud = repository.save(solicitud);
 
