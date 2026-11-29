@@ -8,7 +8,6 @@ import org.springframework.stereotype.Component;
 @Component
 public class SolicitudMapper {
 
-    // vecinoId, estado y fechaCreacion los pone el service
     public Solicitud toEntity(CrearSolicitudRequest request) {
         return Solicitud.builder()
                 .direccion(request.direccion())

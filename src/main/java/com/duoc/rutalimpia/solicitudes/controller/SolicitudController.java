@@ -130,7 +130,6 @@ public class SolicitudController {
         return ResponseEntity.ok(service.actualizarEstado(id, request));
     }
 
-    // El id del vecino siempre sale del token, nunca del body
     private Long vecinoId(Authentication authentication) {
         return (Long) authentication.getPrincipal();
     }
