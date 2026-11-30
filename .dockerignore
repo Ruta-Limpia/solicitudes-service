@@ -1,0 +1,7 @@
+# a la imagen solo entra lo necesario para compilar
+*
+!mvnw
+!pom.xml
+!.mvn/
+!src/
+src/test/
