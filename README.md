@@ -1,6 +1,6 @@
 # solicitudes-service
 
-Microservicio de **solicitudes de retiro** de RutaLimpia. El vecino crea y consulta sus solicitudes de retiro de reciclaje; al crearla queda en estado `PENDIENTE` con un folio de recepción (`RL-yyyyMMdd-000000`). Los cambios de estado (`ASIGNADA`, `RETIRADA`, `FALLIDA`) llegan por un endpoint interno desde los otros servicios.
+Microservicio de **solicitudes de retiro** de RutaLimpia. El vecino crea y consulta sus solicitudes de retiro de reciclaje; al crearla queda en estado `PENDIENTE` con un folio de recepción (`RL-yyyyMMdd-000000`). Mientras está `PENDIENTE` el vecino puede editarla o cancelarla (`CANCELADA`). Los cambios de estado (`ASIGNADA`, `RETIRADA`, `FALLIDA`) llegan por un endpoint interno desde los otros servicios, y cada cambio queda en el historial de la solicitud.
 
 ## Stack
 
@@ -37,7 +37,7 @@ Si el contenedor ya existe: `docker start mysql-rutalimpia-ms-solicitudes`.
 ./mvnw clean package
 ```
 
-Genera `target/solicitudes-service-0.0.1-SNAPSHOT.jar`. Los tests levantan el contexto de Spring, por lo que MySQL debe estar corriendo.
+Genera `target/solicitudes-service-0.0.1-SNAPSHOT.jar`. Los tests usan una base H2 en memoria, así que no necesitan MySQL.
 
 **4. Ejecutar**
 
@@ -97,6 +97,9 @@ Documentación interactiva: **http://localhost:8082/swagger-ui.html**
 | GET | `/api/v1/solicitudes/mis-solicitudes` | VECINO | Lista las solicitudes del vecino del token |
 | GET | `/api/v1/solicitudes/{id}` | VECINO | Obtiene una solicitud propia |
 | GET | `/api/v1/solicitudes/folio/{folio}` | VECINO | Obtiene una solicitud propia por folio |
+| GET | `/api/v1/solicitudes/{id}/historial` | VECINO | Historial de estados de una solicitud propia |
+| PUT | `/api/v1/solicitudes/{id}` | VECINO | Edita una solicitud propia mientras está `PENDIENTE` (si no, 409) |
+| DELETE | `/api/v1/solicitudes/{id}` | VECINO | Cancela una solicitud propia `PENDIENTE` (eliminación lógica → `CANCELADA`, 204) |
 | PATCH | `/api/v1/internal/solicitudes/{id}/estado` | `X-Internal-Key` | Cambia el estado (`PENDIENTE→ASIGNADA`, `ASIGNADA→RETIRADA`, `ASIGNADA→FALLIDA`) |
 
 El token se obtiene con `POST http://localhost:8081/api/v1/auth/login` en **auth-service** (usuario semilla `vecino@rutalimpia.cl`). Se envía como `Authorization: Bearer <token>`.
@@ -119,7 +122,7 @@ src/main/java/com/duoc/rutalimpia/solicitudes
 ├── service/      SolicitudService, FolioGenerator
 │   └── impl/     SolicitudServiceImpl (reglas de negocio)
 ├── repository/   SolicitudRepository (Spring Data JPA)
-├── model/        Solicitud (entidad JPA → tabla solicitudes)
+├── model/        Solicitud (tabla solicitudes) 1 ──< N HistorialEstado (tabla historial_estados)
 │   └── enums/    TipoResiduo, BloqueHorario, EstadoSolicitud
 ├── dto/          requests y responses (records con validaciones)
 ├── mapper/       SolicitudMapper (entidad ↔ DTO)

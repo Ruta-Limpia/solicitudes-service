@@ -2,6 +2,7 @@ package com.duoc.rutalimpia.solicitudes.service.impl;
 
 import com.duoc.rutalimpia.solicitudes.dto.ActualizarEstadoSolicitudRequest;
 import com.duoc.rutalimpia.solicitudes.dto.CrearSolicitudRequest;
+import com.duoc.rutalimpia.solicitudes.dto.EditarSolicitudRequest;
 import com.duoc.rutalimpia.solicitudes.dto.HistorialEstadoResponse;
 import com.duoc.rutalimpia.solicitudes.dto.SolicitudResponse;
 import com.duoc.rutalimpia.solicitudes.evento.EventoSolicitud;
@@ -76,6 +77,43 @@ public class SolicitudServiceImpl implements SolicitudService {
 
     @Override
     @Transactional
+    public SolicitudResponse editar(Long id, EditarSolicitudRequest request, Long vecinoId) {
+        Solicitud solicitud = buscarDelVecino(id, vecinoId);
+        exigirPendiente(solicitud, "editar");
+
+        mapper.aplicar(request, solicitud);
+        LocalDateTime ahora = LocalDateTime.now();
+        solicitud.setFechaActualizacion(ahora);
+        solicitud.registrarCambio(EstadoSolicitud.PENDIENTE, EstadoSolicitud.PENDIENTE,
+                "Datos editados por el vecino", ahora);
+        return mapper.toResponse(repository.save(solicitud));
+    }
+
+    // Eliminación lógica: la solicitud queda CANCELADA y se mantiene en la base (trazabilidad)
+    @Override
+    @Transactional
+    public void cancelar(Long id, Long vecinoId) {
+        Solicitud solicitud = buscarDelVecino(id, vecinoId);
+        exigirPendiente(solicitud, "cancelar");
+
+        LocalDateTime ahora = LocalDateTime.now();
+        solicitud.setEstado(EstadoSolicitud.CANCELADA);
+        solicitud.setFechaActualizacion(ahora);
+        solicitud.registrarCambio(EstadoSolicitud.PENDIENTE, EstadoSolicitud.CANCELADA, "Cancelada por el vecino", ahora);
+        solicitud = repository.save(solicitud);
+        eventos.publishEvent(EventoSolicitud.estadoActualizado(solicitud, EstadoSolicitud.PENDIENTE));
+    }
+
+    // una vez asignada a un camión ya está en una ruta planificada: no se puede editar ni cancelar
+    private void exigirPendiente(Solicitud solicitud, String accion) {
+        if (solicitud.getEstado() != EstadoSolicitud.PENDIENTE) {
+            throw new ReglaNegocioException("Solo se puede " + accion + " una solicitud PENDIENTE (está "
+                    + solicitud.getEstado() + ")");
+        }
+    }
+
+    @Override
+    @Transactional
     public SolicitudResponse actualizarEstado(Long id, ActualizarEstadoSolicitudRequest request) {
         Solicitud solicitud = repository.findById(id)
                 .orElseThrow(() -> new RecursoNoEncontradoException("Solicitud " + id + " no encontrada"));
@@ -132,7 +170,8 @@ public class SolicitudServiceImpl implements SolicitudService {
         boolean valida = switch (actual) {
             case PENDIENTE -> nuevo == EstadoSolicitud.ASIGNADA;
             case ASIGNADA -> nuevo == EstadoSolicitud.RETIRADA || nuevo == EstadoSolicitud.FALLIDA;
-            case RETIRADA, FALLIDA -> false;
+            // la cancelación la hace solo el vecino (DELETE), no los otros servicios
+            case RETIRADA, FALLIDA, CANCELADA -> false;
         };
         if (!valida) {
             throw new ReglaNegocioException("No se puede cambiar de " + actual + " a " + nuevo);

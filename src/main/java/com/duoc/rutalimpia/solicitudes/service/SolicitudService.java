@@ -2,6 +2,7 @@ package com.duoc.rutalimpia.solicitudes.service;
 
 import com.duoc.rutalimpia.solicitudes.dto.ActualizarEstadoSolicitudRequest;
 import com.duoc.rutalimpia.solicitudes.dto.CrearSolicitudRequest;
+import com.duoc.rutalimpia.solicitudes.dto.EditarSolicitudRequest;
 import com.duoc.rutalimpia.solicitudes.dto.HistorialEstadoResponse;
 import com.duoc.rutalimpia.solicitudes.dto.SolicitudResponse;
 
@@ -16,6 +17,10 @@ public interface SolicitudService {
     SolicitudResponse obtenerPorId(Long id, Long vecinoId);
 
     SolicitudResponse obtenerPorFolio(String folio, Long vecinoId);
+
+    SolicitudResponse editar(Long id, EditarSolicitudRequest request, Long vecinoId);
+
+    void cancelar(Long id, Long vecinoId);
 
     SolicitudResponse actualizarEstado(Long id, ActualizarEstadoSolicitudRequest request);
 
