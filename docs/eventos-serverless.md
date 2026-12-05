@@ -28,7 +28,7 @@ vecino ──HTTPS──▶ API Gateway ──▶ solicitudes-service (Swarm) �
 |---|---|---|
 | `SOLICITUD_CREADA` | El vecino crea una solicitud | Correo "nueva solicitud RL-… por asignar" con comuna, residuo, fecha y bloque |
 | `ESTADO_ACTUALIZADO` → `FALLIDA` | Rutas marca el retiro como fallido | Correo "retiro fallido RL-…" con el motivo |
-| `ESTADO_ACTUALIZADO` (otros) | `ASIGNADA`, `RETIRADA` | Solo queda en el log (CloudWatch) |
+| `ESTADO_ACTUALIZADO` (otros) | `ASIGNADA`, `RETIRADA`, `CANCELADA` (el vecino la cancela) | Solo queda en el log (CloudWatch) |
 
 El mensaje es JSON (`EventoSolicitud`) y **no lleva la dirección ni datos personales del vecino**.
 
@@ -54,12 +54,14 @@ Es la **única entrada pública** del servicio, con HTTPS.
 | Ruta publicada | Para qué |
 |---|---|
 | `POST /api/v1/solicitudes` | Crear solicitud |
-| `GET /api/v1/solicitudes/{proxy+}` | Mis solicitudes, por id y por folio |
+| `GET /api/v1/solicitudes/{proxy+}` | Mis solicitudes, por id, por folio e historial |
+| `PUT /api/v1/solicitudes/{id}` | Editar (solo `PENDIENTE`) |
+| `DELETE /api/v1/solicitudes/{id}` | Cancelar (eliminación lógica) |
 | `GET /actuator/health` | Salud |
 
 - **`/api/v1/internal/**` no se publica**: el cambio de estado solo lo hacen rutas y flota por la red interna, con `X-Internal-Key`. Desde el API Gateway responde 404.
 - **Límite de peticiones:** 20 por segundo, con ráfagas de hasta 50. Protege al backend de abusos.
-- **CORS** solo para los métodos que usa el vecino.
+- **CORS** solo para los métodos que usa el vecino (GET, POST, PUT, DELETE).
 - **Logs de acceso** en CloudWatch: IP, ruta, estado y latencia de cada petición.
 - El JWT lo sigue validando `solicitudes-service`: el gateway reenvía el header `Authorization`.
 

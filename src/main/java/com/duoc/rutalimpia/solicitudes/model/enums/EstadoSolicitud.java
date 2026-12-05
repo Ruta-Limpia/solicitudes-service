@@ -4,5 +4,7 @@ public enum EstadoSolicitud {
     PENDIENTE,
     ASIGNADA,
     RETIRADA,
-    FALLIDA
+    FALLIDA,
+    // el vecino la cancela mientras está PENDIENTE (eliminación lógica: el registro no se borra)
+    CANCELADA
 }
