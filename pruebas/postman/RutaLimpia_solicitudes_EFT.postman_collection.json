@@ -1,0 +1,779 @@
+{
+  "info": {
+    "name": "RutaLimpia · solicitudes-service (EFT)",
+    "description": "Pruebas de solicitudes-service desplegado en AWS: CRUD del vecino por el API Gateway (HTTPS), manejo de errores y cambios de estado por la red interna del Swarm (SQS → Lambda → correo).\n\nAntes de usarla: pestaña Variables de la colección, columna Current value: apiUrl, internoUrl, jwtSecret e internalKey. Los tokens se generan solos. Se puede correr completa con Run collection, en orden.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Genera los tokens de vecino igual que auth-service (HS256 con el JWT_SECRET del grupo)",
+          "const secreto = pm.collectionVariables.get('jwtSecret');",
+          "const b64url = p => CryptoJS.enc.Base64.stringify(p).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+          "const firmar = (id) => {",
+          "    const ahora = Math.floor(Date.now() / 1000);",
+          "    const cabecera = b64url(CryptoJS.enc.Utf8.parse(JSON.stringify({ alg: 'HS256', typ: 'JWT' })));",
+          "    const datos = b64url(CryptoJS.enc.Utf8.parse(JSON.stringify({ sub: String(id), email: 'vecino' + id + '@rutalimpia.cl', rol: 'VECINO', iat: ahora, exp: ahora + 3600 })));",
+          "    return cabecera + '.' + datos + '.' + b64url(CryptoJS.HmacSHA256(cabecera + '.' + datos, secreto));",
+          "};",
+          "if (secreto) {",
+          "    pm.collectionVariables.set('token', firmar(7));",
+          "    pm.collectionVariables.set('tokenOtro', firmar(8));",
+          "}",
+          "const f = new Date(Date.now() + 3 * 24 * 3600 * 1000);",
+          "pm.collectionVariables.set('fechaPreferida', f.getFullYear() + '-' + String(f.getMonth() + 1).padStart(2, '0') + '-' + String(f.getDate()).padStart(2, '0'));"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "apiUrl",
+      "value": "https://<id>.execute-api.us-east-1.amazonaws.com"
+    },
+    {
+      "key": "internoUrl",
+      "value": "http://<ip-del-manager>:8082"
+    },
+    {
+      "key": "jwtSecret",
+      "value": ""
+    },
+    {
+      "key": "internalKey",
+      "value": ""
+    },
+    {
+      "key": "token",
+      "value": ""
+    },
+    {
+      "key": "tokenOtro",
+      "value": ""
+    },
+    {
+      "key": "fechaPreferida",
+      "value": ""
+    },
+    {
+      "key": "solicitudId",
+      "value": ""
+    },
+    {
+      "key": "folio",
+      "value": ""
+    },
+    {
+      "key": "solicitudId2",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "1. CRUD del vecino (API Gateway, HTTPS)",
+      "item": [
+        {
+          "name": "Health (salud del servicio)",
+          "request": {
+            "method": "GET",
+            "url": "{{apiUrl}}/actuator/health",
+            "header": [],
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('estado UP', () => pm.expect(pm.response.json().status).to.eql('UP'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "CREATE · Crear solicitud (201) → correo 'nueva solicitud'",
+          "request": {
+            "method": "POST",
+            "url": "{{apiUrl}}/api/v1/solicitudes",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"direccion\": \"Av. Pajaritos 1234\",\n  \"comuna\": \"Maipú\",\n  \"tipoResiduo\": \"VIDRIO\",\n  \"fechaPreferida\": \"{{fechaPreferida}}\",\n  \"bloqueHorario\": \"MANANA\",\n  \"observaciones\": \"Demo EFT desde Postman\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "const s = pm.response.json();",
+                  "pm.test('folio RL-yyyyMMdd-nnnnnn y estado PENDIENTE', () => { pm.expect(s.folio).to.match(/^RL-\\d{8}-\\d{6}$/); pm.expect(s.estado).to.eql('PENDIENTE'); });",
+                  "pm.collectionVariables.set('solicitudId', s.id);",
+                  "pm.collectionVariables.set('folio', s.folio);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "READ · Mis solicitudes",
+          "request": {
+            "method": "GET",
+            "url": "{{apiUrl}}/api/v1/solicitudes/mis-solicitudes",
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('incluye la solicitud creada', () => pm.expect(pm.response.json().map(s => s.id)).to.include(Number(pm.collectionVariables.get('solicitudId'))));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "READ · Por id",
+          "request": {
+            "method": "GET",
+            "url": "{{apiUrl}}/api/v1/solicitudes/{{solicitudId}}",
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "READ · Por folio",
+          "request": {
+            "method": "GET",
+            "url": "{{apiUrl}}/api/v1/solicitudes/folio/{{folio}}",
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "UPDATE · Editar solicitud PENDIENTE (PUT)",
+          "request": {
+            "method": "PUT",
+            "url": "{{apiUrl}}/api/v1/solicitudes/{{solicitudId}}",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"direccion\": \"Av. Pajaritos 1500\",\n  \"comuna\": \"Maipú\",\n  \"tipoResiduo\": \"PLASTICO\",\n  \"fechaPreferida\": \"{{fechaPreferida}}\",\n  \"bloqueHorario\": \"TARDE\",\n  \"observaciones\": \"Tocar el timbre 2 veces\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('se guardó el cambio', () => { pm.expect(pm.response.json().tipoResiduo).to.eql('PLASTICO'); pm.expect(pm.response.json().bloqueHorario).to.eql('TARDE'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "READ · Historial de estados",
+          "request": {
+            "method": "GET",
+            "url": "{{apiUrl}}/api/v1/solicitudes/{{solicitudId}}/historial",
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('tiene la creación y la edición', () => pm.expect(pm.response.json().length).to.eql(2));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2. Manejo de errores",
+      "item": [
+        {
+          "name": "401 · Sin token",
+          "request": {
+            "method": "GET",
+            "url": "{{apiUrl}}/api/v1/solicitudes/mis-solicitudes",
+            "header": [],
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('401 Unauthorized', () => pm.response.to.have.status(401));",
+                  "pm.test('responde con el formato de error (ErrorResponse)', () => {",
+                  "    const e = pm.response.json();",
+                  "    pm.expect(e).to.have.property('status');",
+                  "    pm.expect(e).to.have.property('mensaje');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "401 · Token con la firma alterada",
+          "request": {
+            "method": "GET",
+            "url": "{{apiUrl}}/api/v1/solicitudes/mis-solicitudes",
+            "header": [],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}x",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('401 Unauthorized', () => pm.response.to.have.status(401));",
+                  "pm.test('responde con el formato de error (ErrorResponse)', () => {",
+                  "    const e = pm.response.json();",
+                  "    pm.expect(e).to.have.property('status');",
+                  "    pm.expect(e).to.have.property('mensaje');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "400 · Datos inválidos (sin dirección y fecha pasada)",
+          "request": {
+            "method": "POST",
+            "url": "{{apiUrl}}/api/v1/solicitudes",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"direccion\": \"\",\n  \"comuna\": \"Maipú\",\n  \"tipoResiduo\": \"VIDRIO\",\n  \"fechaPreferida\": \"2020-01-01\",\n  \"bloqueHorario\": \"MANANA\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400 Bad Request', () => pm.response.to.have.status(400));",
+                  "pm.test('responde con el formato de error (ErrorResponse)', () => {",
+                  "    const e = pm.response.json();",
+                  "    pm.expect(e).to.have.property('status');",
+                  "    pm.expect(e).to.have.property('mensaje');",
+                  "});",
+                  "pm.test('indica los campos con error', () => pm.expect(JSON.stringify(pm.response.json())).to.include('direccion'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "400 · Valor no permitido (tipoResiduo inexistente)",
+          "request": {
+            "method": "POST",
+            "url": "{{apiUrl}}/api/v1/solicitudes",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"direccion\": \"Av. Pajaritos 1234\",\n  \"comuna\": \"Maipú\",\n  \"tipoResiduo\": \"MADERA\",\n  \"fechaPreferida\": \"{{fechaPreferida}}\",\n  \"bloqueHorario\": \"MANANA\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400 Bad Request', () => pm.response.to.have.status(400));",
+                  "pm.test('responde con el formato de error (ErrorResponse)', () => {",
+                  "    const e = pm.response.json();",
+                  "    pm.expect(e).to.have.property('status');",
+                  "    pm.expect(e).to.have.property('mensaje');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "404 · Solicitud de otro vecino",
+          "request": {
+            "method": "GET",
+            "url": "{{apiUrl}}/api/v1/solicitudes/{{solicitudId}}",
+            "header": [],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenOtro}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('404: no se revela que existe', () => pm.response.to.have.status(404));",
+                  "pm.test('responde con el formato de error (ErrorResponse)', () => {",
+                  "    const e = pm.response.json();",
+                  "    pm.expect(e).to.have.property('status');",
+                  "    pm.expect(e).to.have.property('mensaje');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "404 · Solicitud que no existe",
+          "request": {
+            "method": "GET",
+            "url": "{{apiUrl}}/api/v1/solicitudes/999999",
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('404 Not Found', () => pm.response.to.have.status(404));",
+                  "pm.test('responde con el formato de error (ErrorResponse)', () => {",
+                  "    const e = pm.response.json();",
+                  "    pm.expect(e).to.have.property('status');",
+                  "    pm.expect(e).to.have.property('mensaje');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "404 · Ruta interna NO publicada en el API Gateway",
+          "request": {
+            "method": "PATCH",
+            "url": "{{apiUrl}}/api/v1/internal/solicitudes/{{solicitudId}}/estado",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"estado\": \"ASIGNADA\",\n  \"camionId\": 1\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('el API Gateway no expone /internal', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "403 · Clave interna equivocada",
+          "request": {
+            "method": "PATCH",
+            "url": "{{internoUrl}}/api/v1/internal/solicitudes/{{solicitudId}}/estado",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Internal-Key",
+                "value": "clave-equivocada"
+              }
+            ],
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"estado\": \"ASIGNADA\",\n  \"camionId\": 1\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('403 Forbidden', () => pm.response.to.have.status(403));",
+                  "pm.test('responde con el formato de error (ErrorResponse)', () => {",
+                  "    const e = pm.response.json();",
+                  "    pm.expect(e).to.have.property('status');",
+                  "    pm.expect(e).to.have.property('mensaje');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3. Rutas cambia el estado (red interna del Swarm)",
+      "item": [
+        {
+          "name": "Rutas · Marcar ASIGNADA",
+          "request": {
+            "method": "PATCH",
+            "url": "{{internoUrl}}/api/v1/internal/solicitudes/{{solicitudId}}/estado",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Internal-Key",
+                "value": "{{internalKey}}"
+              }
+            ],
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"estado\": \"ASIGNADA\",\n  \"camionId\": 1\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('queda ASIGNADA', () => pm.expect(pm.response.json().estado).to.eql('ASIGNADA'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "409 · Editar una solicitud ya asignada",
+          "request": {
+            "method": "PUT",
+            "url": "{{apiUrl}}/api/v1/solicitudes/{{solicitudId}}",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"direccion\": \"Av. Pajaritos 1500\",\n  \"comuna\": \"Maipú\",\n  \"tipoResiduo\": \"PLASTICO\",\n  \"fechaPreferida\": \"{{fechaPreferida}}\",\n  \"bloqueHorario\": \"TARDE\",\n  \"observaciones\": \"Tocar el timbre 2 veces\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('409 Conflict', () => pm.response.to.have.status(409));",
+                  "pm.test('responde con el formato de error (ErrorResponse)', () => {",
+                  "    const e = pm.response.json();",
+                  "    pm.expect(e).to.have.property('status');",
+                  "    pm.expect(e).to.have.property('mensaje');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Rutas · Marcar FALLIDA → correo 'retiro fallido'",
+          "request": {
+            "method": "PATCH",
+            "url": "{{internoUrl}}/api/v1/internal/solicitudes/{{solicitudId}}/estado",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Internal-Key",
+                "value": "{{internalKey}}"
+              }
+            ],
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"estado\": \"FALLIDA\",\n  \"motivoFallo\": \"Nadie en el domicilio\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('queda FALLIDA', () => pm.expect(pm.response.json().estado).to.eql('FALLIDA'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "409 · Transición no permitida (FALLIDA → RETIRADA)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{internoUrl}}/api/v1/internal/solicitudes/{{solicitudId}}/estado",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Internal-Key",
+                "value": "{{internalKey}}"
+              }
+            ],
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"estado\": \"RETIRADA\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('409 Conflict', () => pm.response.to.have.status(409));",
+                  "pm.test('responde con el formato de error (ErrorResponse)', () => {",
+                  "    const e = pm.response.json();",
+                  "    pm.expect(e).to.have.property('status');",
+                  "    pm.expect(e).to.have.property('mensaje');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "READ · Historial completo",
+          "request": {
+            "method": "GET",
+            "url": "{{apiUrl}}/api/v1/solicitudes/{{solicitudId}}/historial",
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('PENDIENTE, edición, ASIGNADA y FALLIDA', () => pm.expect(pm.response.json().map(h => h.estadoNuevo)).to.eql(['PENDIENTE', 'PENDIENTE', 'ASIGNADA', 'FALLIDA']));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "4. Cancelar (DELETE lógico)",
+      "item": [
+        {
+          "name": "CREATE · Otra solicitud para cancelar",
+          "request": {
+            "method": "POST",
+            "url": "{{apiUrl}}/api/v1/solicitudes",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"direccion\": \"Av. Pajaritos 1234\",\n  \"comuna\": \"Maipú\",\n  \"tipoResiduo\": \"VIDRIO\",\n  \"fechaPreferida\": \"{{fechaPreferida}}\",\n  \"bloqueHorario\": \"MANANA\",\n  \"observaciones\": \"Demo EFT desde Postman\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('solicitudId2', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "DELETE · Cancelar solicitud (eliminación lógica, 204)",
+          "request": {
+            "method": "DELETE",
+            "url": "{{apiUrl}}/api/v1/solicitudes/{{solicitudId2}}",
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('204 No Content', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "READ · Sigue en la base como CANCELADA",
+          "request": {
+            "method": "GET",
+            "url": "{{apiUrl}}/api/v1/solicitudes/{{solicitudId2}}",
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('estado CANCELADA', () => pm.expect(pm.response.json().estado).to.eql('CANCELADA'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "409 · Cancelar de nuevo",
+          "request": {
+            "method": "DELETE",
+            "url": "{{apiUrl}}/api/v1/solicitudes/{{solicitudId2}}",
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('409 Conflict', () => pm.response.to.have.status(409));",
+                  "pm.test('responde con el formato de error (ErrorResponse)', () => {",
+                  "    const e = pm.response.json();",
+                  "    pm.expect(e).to.have.property('status');",
+                  "    pm.expect(e).to.have.property('mensaje');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
