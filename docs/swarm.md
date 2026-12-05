@@ -77,6 +77,7 @@ docker compose down
 | `desplegar-stack.sh` | Despliega o actualiza el stack y espera a que todas las réplicas respondan; detecta un rollback |
 | `escalar.sh <n>` | Cambia la cantidad de réplicas y muestra en qué nodo quedó cada una |
 | `estado.sh` | Nodos, servicios y réplicas del stack |
+| `monitorear.sh` | Monitoreo en vivo: réplicas por nodo y CPU/memoria de los contenedores (Ctrl+C para salir) |
 
 ### Agregar nodos al clúster
 
@@ -127,6 +128,23 @@ docker build -t solicitudes-service:local .
 bash swarm/desplegar-stack.sh
 ```
 Al terminar: `docker stack rm solicitudes` y `docker swarm leave --force`.
+
+### Escalabilidad bajo carga (prueba con distintos escenarios)
+
+`pruebas/carga.sh` manda muchas peticiones a la vez (`GET /mis-solicitudes` con token, que pasa por la seguridad y consulta MySQL) y muestra cuántas respondieron bien, peticiones por segundo y tiempos de respuesta (promedio, mediana, p95 y máximo).
+
+La carga va **directo al Swarm** (`http://<ip-del-manager>:8082`) y no por el API Gateway: el gateway limita a 20 peticiones por segundo para proteger al backend, y respondería 429 antes de que el Swarm se esfuerce.
+
+Escenarios (los secretos se cargan antes con `set -a; source ../secretos-ep3-NO-SUBIR.txt; set +a`):
+
+| # | Réplicas | Carga | Comando |
+|---|---|---|---|
+| 1 | 2 | Baja: 100 peticiones, 5 a la vez | `bash pruebas/carga.sh http://<ip>:8082 100 5` |
+| 2 | 2 | Alta: 1000 peticiones, 50 a la vez | `bash pruebas/carga.sh http://<ip>:8082 1000 50` |
+| 3 | 4 | Alta: 1000 peticiones, 50 a la vez | en el manager `bash solicitudes-service/swarm/escalar.sh 4`, y se repite el escenario 2 |
+| 4 | 2 | Se vuelve a la normalidad | `bash solicitudes-service/swarm/escalar.sh 2` |
+
+Mientras corre la carga, en el manager se observa el efecto con `bash solicitudes-service/swarm/monitorear.sh`: en qué nodo está cada réplica y cuánta CPU y memoria usan. Con más réplicas la carga se reparte (routing mesh) y cada contenedor usa menos CPU; se comparan las peticiones por segundo y el p95 entre los escenarios 2 y 3.
 
 ## 4. Pipeline CI/CD (`.github/workflows/ci-cd.yml`)
 
