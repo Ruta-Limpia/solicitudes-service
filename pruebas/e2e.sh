@@ -97,6 +97,10 @@ if [ -n "$INTERNO" ] && [ -n "${INTERNAL_API_KEY:-}" ]; then
     esperar "FALLIDA -> RETIRADA no se permite" 409
     pedir GET "$API/api/v1/solicitudes/$id" "" "$token"
     if [ "$(campo estado)" = FALLIDA ]; then ok "el vecino ve su solicitud FALLIDA"; else falla "el vecino no ve el estado FALLIDA"; fi
+    pedir GET "$API/api/v1/solicitudes/$id/historial" "" "$token"
+    esperar "historial de estados" 200
+    cambios=$(grep -o '"estadoNuevo"' <<< "$cuerpo" | wc -l | tr -d ' ')
+    if [ "$cambios" = 3 ]; then ok "el historial tiene los 3 cambios (PENDIENTE, ASIGNADA, FALLIDA)"; else falla "el historial tiene $cambios cambios y se esperaban 3"; fi
 fi
 
 echo "== Productor y consumidor (SQS -> Lambda -> SNS)"

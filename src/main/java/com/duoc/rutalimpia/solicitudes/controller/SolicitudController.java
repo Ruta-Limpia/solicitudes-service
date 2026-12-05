@@ -3,6 +3,7 @@ package com.duoc.rutalimpia.solicitudes.controller;
 import com.duoc.rutalimpia.solicitudes.config.OpenApiConfig;
 import com.duoc.rutalimpia.solicitudes.dto.ActualizarEstadoSolicitudRequest;
 import com.duoc.rutalimpia.solicitudes.dto.CrearSolicitudRequest;
+import com.duoc.rutalimpia.solicitudes.dto.HistorialEstadoResponse;
 import com.duoc.rutalimpia.solicitudes.dto.SolicitudResponse;
 import com.duoc.rutalimpia.solicitudes.exception.ErrorResponse;
 import com.duoc.rutalimpia.solicitudes.service.SolicitudService;
@@ -107,6 +108,26 @@ public class SolicitudController {
                                                              @PathVariable String folio,
                                                              @Parameter(hidden = true) Authentication authentication) {
         return ResponseEntity.ok(service.obtenerPorFolio(folio, vecinoId(authentication)));
+    }
+
+    @GetMapping("/solicitudes/{id}/historial")
+    @PreAuthorize("hasRole('VECINO')")
+    @Tag(name = "Solicitudes (vecino)")
+    @Operation(summary = "Historial de estados de una solicitud",
+            description = "Todos los cambios de estado de la solicitud, del más antiguo al más reciente. "
+                    + "Solo para solicitudes del vecino del token.",
+            security = @SecurityRequirement(name = OpenApiConfig.BEARER))
+    @ApiResponse(responseCode = "200", description = "Historial de la solicitud")
+    @ApiResponse(responseCode = "401", description = "Token ausente o inválido",
+            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "403", description = "El token no es de rol VECINO",
+            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "404", description = "No existe o es de otro vecino",
+            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    public ResponseEntity<List<HistorialEstadoResponse>> obtenerHistorial(@Parameter(description = "Id de la solicitud", example = "1")
+                                                                         @PathVariable Long id,
+                                                                         @Parameter(hidden = true) Authentication authentication) {
+        return ResponseEntity.ok(service.obtenerHistorial(id, vecinoId(authentication)));
     }
 
     @PatchMapping("/internal/solicitudes/{id}/estado")
