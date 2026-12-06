@@ -77,6 +77,24 @@ if grep -q "$folio" <<< "$cuerpo"; then ok "aparece en mis solicitudes"; else fa
 pedir GET "$API/api/v1/solicitudes/$id" "" "$token_otro"
 esperar "otro vecino no la ve" 404
 
+echo "== Editar y cancelar (CRUD del vecino)"
+pedir POST "$API/api/v1/solicitudes" "{\"direccion\":\"Av. Pajaritos 1234\",\"comuna\":\"Maipú\",\"tipoResiduo\":\"PLASTICO\",\"fechaPreferida\":\"$fecha\",\"bloqueHorario\":\"TARDE\"}" "$token"
+esperar "crear una segunda solicitud" 201
+id2=$(campo id)
+pedir PUT "$API/api/v1/solicitudes/$id2" "{\"direccion\":\"Av. Pajaritos 1500\",\"comuna\":\"Maipú\",\"tipoResiduo\":\"METAL\",\"fechaPreferida\":\"$fecha\",\"bloqueHorario\":\"MANANA\"}" "$token"
+esperar "editar la solicitud PENDIENTE" 200
+if [ "$(campo tipoResiduo)" = METAL ]; then ok "quedo guardado el cambio (METAL)"; else falla "no se guardo la edicion"; fi
+pedir PUT "$API/api/v1/solicitudes/$id2" "{\"direccion\":\"\",\"comuna\":\"Maipú\"}" "$token"
+esperar "editar con datos incompletos" 400
+pedir DELETE "$API/api/v1/solicitudes/$id2" "" "$token_otro"
+esperar "otro vecino no puede cancelarla" 404
+pedir DELETE "$API/api/v1/solicitudes/$id2" "" "$token"
+esperar "cancelar la solicitud (eliminacion logica)" 204
+pedir GET "$API/api/v1/solicitudes/$id2" "" "$token"
+if [ "$(campo estado)" = CANCELADA ]; then ok "sigue en la base como CANCELADA"; else falla "no quedo CANCELADA"; fi
+pedir DELETE "$API/api/v1/solicitudes/$id2" "" "$token"
+esperar "cancelar de nuevo no se permite" 409
+
 echo "== Varias peticiones a la vez (reparto entre replicas del Swarm)"
 codigos=$(for _ in $(seq 1 20); do
     curl -s -o /dev/null -w '%{http_code}\n' --max-time 20 -H "Authorization: Bearer $token" \
@@ -97,6 +115,10 @@ if [ -n "$INTERNO" ] && [ -n "${INTERNAL_API_KEY:-}" ]; then
     esperar "FALLIDA -> RETIRADA no se permite" 409
     pedir GET "$API/api/v1/solicitudes/$id" "" "$token"
     if [ "$(campo estado)" = FALLIDA ]; then ok "el vecino ve su solicitud FALLIDA"; else falla "el vecino no ve el estado FALLIDA"; fi
+    pedir GET "$API/api/v1/solicitudes/$id/historial" "" "$token"
+    esperar "historial de estados" 200
+    cambios=$(grep -o '"estadoNuevo"' <<< "$cuerpo" | wc -l | tr -d ' ')
+    if [ "$cambios" = 3 ]; then ok "el historial tiene los 3 cambios (PENDIENTE, ASIGNADA, FALLIDA)"; else falla "el historial tiene $cambios cambios y se esperaban 3"; fi
 fi
 
 echo "== Productor y consumidor (SQS -> Lambda -> SNS)"

@@ -3,6 +3,7 @@ package com.duoc.rutalimpia.solicitudes.model;
 import com.duoc.rutalimpia.solicitudes.model.enums.BloqueHorario;
 import com.duoc.rutalimpia.solicitudes.model.enums.EstadoSolicitud;
 import com.duoc.rutalimpia.solicitudes.model.enums.TipoResiduo;
+import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -10,6 +11,8 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.OneToMany;
+import jakarta.persistence.OrderBy;
 import jakarta.persistence.Table;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -19,6 +22,8 @@ import lombok.Setter;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
 
 @Entity
 @Table(name = "solicitudes")
@@ -77,4 +82,23 @@ public class Solicitud {
 
     @Column(name = "fecha_actualizacion")
     private LocalDateTime fechaActualizacion;
+
+    // Una solicitud tiene muchos registros de historial: @OneToMany.
+    // mappedBy: la relación la maneja HistorialEstado (su columna solicitud_id).
+    // cascade ALL: al guardar la solicitud se guardan sus registros nuevos.
+    @OneToMany(mappedBy = "solicitud", cascade = CascadeType.ALL, orphanRemoval = true)
+    @OrderBy("fecha ASC, id ASC")
+    @Builder.Default
+    private List<HistorialEstado> historial = new ArrayList<>();
+
+    // agrega un registro al historial dejando conectados los dos lados de la relación
+    public void registrarCambio(EstadoSolicitud anterior, EstadoSolicitud nuevo, String detalle, LocalDateTime fecha) {
+        historial.add(HistorialEstado.builder()
+                .solicitud(this)
+                .estadoAnterior(anterior)
+                .estadoNuevo(nuevo)
+                .detalle(detalle)
+                .fecha(fecha)
+                .build());
+    }
 }

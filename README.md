@@ -1,6 +1,6 @@
 # solicitudes-service
 
-Microservicio de **solicitudes de retiro** de RutaLimpia. El vecino crea y consulta sus solicitudes de retiro de reciclaje; al crearla queda en estado `PENDIENTE` con un folio de recepción (`RL-yyyyMMdd-000000`). Los cambios de estado (`ASIGNADA`, `RETIRADA`, `FALLIDA`) llegan por un endpoint interno desde los otros servicios.
+Microservicio de **solicitudes de retiro** de RutaLimpia. El vecino crea y consulta sus solicitudes de retiro de reciclaje; al crearla queda en estado `PENDIENTE` con un folio de recepción (`RL-yyyyMMdd-000000`). Mientras está `PENDIENTE` el vecino puede editarla o cancelarla (`CANCELADA`). Los cambios de estado (`ASIGNADA`, `RETIRADA`, `FALLIDA`) llegan por un endpoint interno desde los otros servicios, y cada cambio queda en el historial de la solicitud.
 
 ## Stack
 
@@ -37,7 +37,7 @@ Si el contenedor ya existe: `docker start mysql-rutalimpia-ms-solicitudes`.
 ./mvnw clean package
 ```
 
-Genera `target/solicitudes-service-0.0.1-SNAPSHOT.jar`. Los tests levantan el contexto de Spring, por lo que MySQL debe estar corriendo.
+Genera `target/solicitudes-service-0.0.1-SNAPSHOT.jar`. Los tests usan una base H2 en memoria, así que no necesitan MySQL.
 
 **4. Ejecutar**
 
@@ -77,6 +77,8 @@ o, sin empaquetar: `./mvnw spring-boot:run`. El servicio queda en `http://localh
 | `.github/workflows/ci-cd.yml` | Build y tests → imagen → Amazon ECR → Serverless → deploy en Swarm (EC2) → prueba e2e |
 | `lambda-avisos/` | Lambda que lee la cola SQS y avisa por correo (SNS); su `serverless.yml` crea la cola, la DLQ y el API Gateway |
 | `pruebas/e2e.sh` | Prueba de punta a punta contra el API Gateway |
+| `pruebas/carga.sh`, `swarm/monitorear.sh` | Prueba de carga y monitoreo de las réplicas (ver `docs/swarm.md`) |
+| `pruebas/postman/` | Colección de Postman con el CRUD y los casos de error |
 
 Levantarlo con Docker en local:
 
@@ -97,6 +99,9 @@ Documentación interactiva: **http://localhost:8082/swagger-ui.html**
 | GET | `/api/v1/solicitudes/mis-solicitudes` | VECINO | Lista las solicitudes del vecino del token |
 | GET | `/api/v1/solicitudes/{id}` | VECINO | Obtiene una solicitud propia |
 | GET | `/api/v1/solicitudes/folio/{folio}` | VECINO | Obtiene una solicitud propia por folio |
+| GET | `/api/v1/solicitudes/{id}/historial` | VECINO | Historial de estados de una solicitud propia |
+| PUT | `/api/v1/solicitudes/{id}` | VECINO | Edita una solicitud propia mientras está `PENDIENTE` (si no, 409) |
+| DELETE | `/api/v1/solicitudes/{id}` | VECINO | Cancela una solicitud propia `PENDIENTE` (eliminación lógica → `CANCELADA`, 204) |
 | PATCH | `/api/v1/internal/solicitudes/{id}/estado` | `X-Internal-Key` | Cambia el estado (`PENDIENTE→ASIGNADA`, `ASIGNADA→RETIRADA`, `ASIGNADA→FALLIDA`) |
 
 El token se obtiene con `POST http://localhost:8081/api/v1/auth/login` en **auth-service** (usuario semilla `vecino@rutalimpia.cl`). Se envía como `Authorization: Bearer <token>`.
@@ -119,7 +124,7 @@ src/main/java/com/duoc/rutalimpia/solicitudes
 ├── service/      SolicitudService, FolioGenerator
 │   └── impl/     SolicitudServiceImpl (reglas de negocio)
 ├── repository/   SolicitudRepository (Spring Data JPA)
-├── model/        Solicitud (entidad JPA → tabla solicitudes)
+├── model/        Solicitud (tabla solicitudes) 1 ──< N HistorialEstado (tabla historial_estados)
 │   └── enums/    TipoResiduo, BloqueHorario, EstadoSolicitud
 ├── dto/          requests y responses (records con validaciones)
 ├── mapper/       SolicitudMapper (entidad ↔ DTO)
@@ -130,4 +135,22 @@ src/main/java/com/duoc/rutalimpia/solicitudes
 
 ## Pruebas con Postman
 
-La colección `RutaLimpia.postman_collection.json` (carpeta `02 Solicitudes`) cubre los casos correctos y de error. Ejecutar primero los logins de la carpeta `01 Auth`.
+La colección `pruebas/postman/RutaLimpia_solicitudes_EFT.postman_collection.json` tiene 24 peticiones, cada una con tests que revisan el código HTTP y el cuerpo de la respuesta. Se ejecutan en orden (Runner de Postman):
+
+| Carpeta | Qué prueba |
+|---|---|
+| 1. CRUD del vecino | Crear (201), listar, buscar por id y por folio, editar (PUT 200) e historial |
+| 2. Manejo de errores | 401 sin token o con token alterado, 400 por datos inválidos, 404 por solicitud ajena o inexistente, ruta interna bloqueada en el gateway y 403 con clave interna incorrecta |
+| 3. Rutas cambia el estado | ASIGNADA y FALLIDA por la API interna, 409 al editar una asignada o al hacer un cambio no permitido, e historial completo |
+| 4. Cancelar | DELETE lógico (204), la solicitud queda CANCELADA y cancelarla de nuevo da 409 |
+
+Antes de ejecutarla hay que llenar las variables de la colección:
+
+| Variable | Valor |
+|---|---|
+| `apiUrl` | URL del API Gateway (salida de `serverless deploy`) |
+| `internoUrl` | `http://<ip-del-manager>:8082` |
+| `jwtSecret` | El mismo `JWT_SECRET` del servicio |
+| `internalKey` | El mismo `INTERNAL_API_KEY` del servicio |
+
+Los tokens no se piden al auth-service: el script previo de la colección los firma con `jwtSecret` (vecino 7 y vecino 8), igual que `pruebas/token.sh`. Los secretos no se guardan en el repositorio.
